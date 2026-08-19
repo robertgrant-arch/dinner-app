@@ -4,6 +4,7 @@ import { useFocusEffect } from 'expo-router';
 
 import { Text, View } from '@/components/Themed';
 import { createInviteCode, fetchHouseholdMembers } from '@/lib/household';
+import { registerForPushNotifications } from '@/lib/push-notifications';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/lib/store';
 import type { HouseholdMember } from '@/types/database';
@@ -15,6 +16,8 @@ export default function HouseholdScreen() {
   const [loadingMembers, setLoadingMembers] = useState(true);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [generatingCode, setGeneratingCode] = useState(false);
+  const [registeringPush, setRegisteringPush] = useState(false);
+  const [pushMessage, setPushMessage] = useState('');
 
   const loadMembers = useCallback(async () => {
     if (!household) return;
@@ -56,6 +59,30 @@ export default function HouseholdScreen() {
 
   async function handleSignOut() {
     await supabase.auth.signOut();
+  }
+
+  async function handleEnableReminders() {
+    if (!currentMember) return;
+    setRegisteringPush(true);
+    setPushMessage('');
+    const result = await registerForPushNotifications(currentMember.id);
+    switch (result.status) {
+      case 'registered':
+        setPushMessage("You're all set — dinner reminders will show up on this device.");
+        break;
+      case 'permission-denied':
+        setPushMessage(
+          'Notifications are turned off for this app. Enable them in your device Settings to get dinner reminders.'
+        );
+        break;
+      case 'unsupported':
+        setPushMessage(result.reason);
+        break;
+      case 'error':
+        setPushMessage(result.message);
+        break;
+    }
+    setRegisteringPush(false);
   }
 
   if (!household) {
@@ -109,6 +136,20 @@ export default function HouseholdScreen() {
           )}
         </Pressable>
       )}
+
+      <Text style={styles.sectionTitle}>Notifications</Text>
+      <Pressable
+        style={[styles.button, registeringPush && styles.buttonDisabled]}
+        disabled={registeringPush}
+        onPress={handleEnableReminders}
+      >
+        {registeringPush ? (
+          <ActivityIndicator color="#fff" />
+        ) : (
+          <Text style={styles.buttonText}>Enable dinner reminders</Text>
+        )}
+      </Pressable>
+      {pushMessage ? <Text style={styles.pushMessage}>{pushMessage}</Text> : null}
 
       <Pressable style={styles.signOutButton} onPress={handleSignOut}>
         <Text style={styles.signOutText}>Sign out</Text>
@@ -183,6 +224,11 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  pushMessage: {
+    fontSize: 13,
+    opacity: 0.6,
+    marginTop: 10,
   },
   signOutButton: {
     marginTop: 32,

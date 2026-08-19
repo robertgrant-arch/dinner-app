@@ -4,8 +4,10 @@ A native app (iOS + Android via Expo) for planning the week's dinners: what's fo
 dinner, who's cooking, who's actually going to be there, roughly what the macros
 look like, and a one-tap handoff of the week's grocery list to Instacart.
 
-This is a skeleton — see the build guide's prompt series for what gets built into
-each screen step by step. Right now the three tabs are placeholders.
+Built following the build guide's prompt series (see Status below) — steps 1-9
+are done: auth, household onboarding, the weekly planner, cook assignment,
+attendance, ingredients, USDA macro estimation, the grocery list, and a real
+Instacart handoff.
 
 ## Running it locally
 
@@ -39,6 +41,32 @@ key, USDA API key, Supabase service role key) is a Vercel environment variable
 instead, never bundled into the mobile app. See `server/README.md` for the Vercel
 functions themselves and how to deploy them.
 
+## Push notifications (dinner reminders)
+
+Build guide step 10 adds an "Enable dinner reminders" button (Household tab)
+and a Supabase Edge Function that sends a daily reminder for anyone attending
+that night's planned meal. This needs setup this repo can't do for you:
+
+1. **A real device, not a simulator, and not Expo Go.** Remote push
+   notifications require a development build (`eas build --profile
+development`) installed on a physical phone — see
+   [Expo's dev build guide](https://docs.expo.dev/develop/development-builds/introduction/).
+   `npx expo start` + Expo Go is enough for everything else in this app, but
+   not for testing push.
+2. **An EAS project.** Run `npx eas init` (creates/links a project on your
+   Expo account and writes `extra.eas.projectId` into `app.json`). Without
+   this, `registerForPushNotifications` (lib/push-notifications.ts) returns
+   an "unsupported" result and the button just explains why — it won't crash.
+3. **The Edge Function deployed and scheduled** — see
+   `supabase/functions/README.md` for the deploy command and a `pg_cron`
+   snippet to run it daily.
+
+None of this was testable from the sandbox this app was built in (no
+physical device, no Expo/Supabase account access) — the client registration
+code and the Edge Function's notification-selection logic were both
+validated as far as they could be without those (see
+`supabase/functions/README.md` for exactly what was and wasn't checked).
+
 ## One-time Supabase auth setting
 
 Magic-link sign-in redirects back into the app via `familydinner://auth/callback`.
@@ -55,6 +83,7 @@ components/           Shared UI components (Themed Text/View, color scheme hook,
 lib/                   Shared utilities — Supabase client, env access, helpers
 types/                 Shared TypeScript types (mirrors the Supabase schema)
 supabase/              SQL migrations + RLS policy notes
+  functions/           Edge Functions (dinner reminders) — see supabase/functions/README.md
 server/                Vercel serverless functions (USDA macro estimate, Instacart handoff) — separate npm project, see server/README.md
 ```
 
@@ -78,6 +107,6 @@ Following the build guide's prompt series:
 - [x] 7. Macro auto-estimate (USDA)
 - [x] 8. Weekly grocery list
 - [x] 9. Instacart handoff
-- [ ] 10. Dinner push notifications
+- [x] 10. Dinner push notifications
 - [ ] 11. Polish pass
 - [ ] 12. Deploy
