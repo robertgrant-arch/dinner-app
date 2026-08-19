@@ -1,6 +1,6 @@
 # Supabase
 
-Schema and Row Level Security for Family Dinner. Five migrations so far:
+Schema and Row Level Security for Family Dinner. Six migrations so far:
 
 - `migrations/20260819162414_init_schema.sql` — creates all seven core
   tables, the `is_household_member()` helper, the `redeem_invite_code()`
@@ -41,6 +41,20 @@ Schema and Row Level Security for Family Dinner. Five migrations so far:
   file) — a member can now always see their own row directly via
   `user_id = auth.uid()`, independent of the helper function's snapshot
   timing.
+- `migrations/20260819201155_household_members_role_column_lockdown.sql` —
+  found during the step 12 pre-deploy security review, not by app testing:
+  the "a member can edit their own row" UPDATE policy on `household_members`
+  only checks `user_id = auth.uid()`, with no restriction on which columns
+  change. Combined with the table-level UPDATE grant, any signed-in member
+  could self-promote `role` from `'member'` to `'owner'` via a direct
+  PostgREST call — no app code path does this, but nothing stops a raw
+  request with a valid anon key + session token. `role` is display-only
+  today (see the "owner" badge in `app/(tabs)/household.tsx`), so this had
+  no exploitable effect yet, but it's a privilege-escalation hole waiting to
+  activate the moment anything checks `role`. Fixed with column-level
+  GRANTs — `authenticated` can now only UPDATE `display_name` and `color` on
+  this table, never `role`/`household_id`/`user_id`, regardless of what RLS
+  would otherwise allow.
 
 Each was validated against a real Postgres 16 instance (a stub `auth`
 schema plus role-switching to simulate multiple signed-in users) before
@@ -82,6 +96,16 @@ being committed, not just read over as SQL:
   anywhere, cascade delete on removing a meal, and a member removing
   themselves from the household. All 15 steps passed only after both
   fixes were in place.
+- **household_members_role_column_lockdown**: re-validated against a fresh
+  local Postgres instance seeded with all six migrations. A non-owner
+  member updating their own `display_name` or `color` alone still
+  succeeds; updating `role` alone, or `display_name` and `role` together in
+  one statement, is rejected with a permission error (Postgres rejects the
+  whole statement, not just the disallowed column) and leaves the row
+  unchanged; updating a _different_ member's row still fails via RLS as
+  before. Also re-ran the two earlier critical-bug regression scenarios
+  (household create-then-select-back, first-member create-then-select-back)
+  on top of this migration to confirm neither broke.
 
 ## Applying this to your project
 

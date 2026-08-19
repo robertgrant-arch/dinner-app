@@ -1,0 +1,35 @@
+-- Found during the step 12 pre-deploy security review, not by app-level
+-- testing: "household_members: a member can edit their own row" (init
+-- migration) is a plain row-level UPDATE policy —
+--   using (user_id = auth.uid()) with check (user_id = auth.uid())
+-- — with no restriction on which *columns* the update touches. Combined
+-- with the table-level `grant update on household_members to authenticated`
+-- from the grants migration, any signed-in household member can issue a
+-- direct PostgREST request (bypassing the app entirely — no code path in
+-- lib/household.ts ever does this, but nothing stops a raw
+-- `supabase.from('household_members').update({ role: 'owner' }).eq('id',
+-- myMemberId)`, or an equivalent curl/fetch call with a valid anon key +
+-- session token, both trivially obtainable by anyone who installs the app)
+-- and self-promote from 'member' to 'owner'.
+--
+-- The app doesn't gate anything on `role` today (it's display-only — see
+-- the "owner" badge in app/(tabs)/household.tsx), so this has no exploitable
+-- effect *yet*. But it's a privilege-escalation hole waiting to activate
+-- the moment any future feature checks role (e.g. "only an owner can remove
+-- another member" or "only an owner can delete the household"), and it
+-- costs nothing to close now rather than remembering to revisit it later.
+--
+-- Fix: use column-level GRANTs (a native Postgres feature, independent of
+-- RLS) so `authenticated` can only ever UPDATE household_members.display_name
+-- and household_members.color — never role, household_id, user_id, id, or
+-- created_at, regardless of what any RLS policy's row-level check would
+-- otherwise allow. A statement that touches any other column in its SET
+-- list is rejected with a permission error before RLS is even evaluated.
+-- household_id/user_id/role changes for legitimate purposes (transferring
+-- ownership, moving a member between households) should go through a
+-- SECURITY DEFINER RPC with its own explicit authorization logic if ever
+-- needed — the same pattern already used for redeem_invite_code() and
+-- register_push_token().
+
+revoke update on household_members from authenticated;
+grant update (display_name, color) on household_members to authenticated;

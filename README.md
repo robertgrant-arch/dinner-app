@@ -4,10 +4,12 @@ A native app (iOS + Android via Expo) for planning the week's dinners: what's fo
 dinner, who's cooking, who's actually going to be there, roughly what the macros
 look like, and a one-tap handoff of the week's grocery list to Instacart.
 
-Built following the build guide's prompt series (see Status below) — steps 1-9
-are done: auth, household onboarding, the weekly planner, cook assignment,
-attendance, ingredients, USDA macro estimation, the grocery list, and a real
-Instacart handoff.
+Built following the build guide's prompt series (see Status below) — all 12
+steps are done: auth, household onboarding, the weekly planner, cook
+assignment, attendance, ingredients, USDA macro estimation, the grocery
+list, a real Instacart handoff, dinner push notifications, a polish pass,
+and deploy prep. See `DEPLOY.md` for the checklist to take this from "runs
+in this sandbox" to "installed on your family's phones."
 
 ## Running it locally
 
@@ -150,4 +152,4 @@ Following the build guide's prompt series:
 - [x] 9. Instacart handoff
 - [x] 10. Dinner push notifications
 - [x] 11. Polish pass
-- [ ] 12. Deploy
+- [x] 12. Deploy prep (see `DEPLOY.md`)
