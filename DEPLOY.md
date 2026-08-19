@@ -13,7 +13,41 @@ one before it being live so you have real URLs/keys to wire in):
 1. **Supabase** — database, auth, realtime, Edge Function.
 2. **Vercel** (`server/`) — the two API routes that hold the USDA and
    Instacart keys server-side.
-3. **The Expo app** (EAS Build) — the thing your family actually installs.
+3. **The Expo app** — either a real install via EAS Build (see §3 below),
+   or a quick browser-testable preview (§0 below) if you just want to click
+   through the UI without a device build.
+
+## 0. Quick browser preview (optional, fastest way to actually click around)
+
+This app is a native mobile app, not a website — but Expo Router can also
+export it as a plain client-side web app (`app.json`'s `web.output` is set
+to `"single"`, a single-page-app build, not Expo's default multi-page
+static-site mode — that default tries to server-render every route at
+build time, which crashes on this app's very first screen because
+`AsyncStorage`'s web backend reaches for `window`, which doesn't exist
+during a Node-side prerender; `"single"` skips that and renders entirely
+in the browser instead, which is really what an auth-gated app like this
+one wants anyway). Push notifications and a couple of native-only bits
+(the Instacart handoff opens an in-app browser via `expo-web-browser`,
+which falls back to a normal new tab on web) won't work here, but sign-in,
+the planner, attendance, grocery list, and macros all will.
+
+A `vercel.json` at the repo root is already set up for this:
+`buildCommand: npx expo export --platform web`, `outputDirectory: dist`,
+plus a catch-all rewrite to `index.html` (needed because this is a
+single-page app with client-side routes like `/onboarding` — without the
+rewrite, refreshing on any route but `/` would 404).
+
+To publish it once your code is on GitHub (see §2): in the Vercel
+dashboard, **Add New… → Project → Import** your repo, leave **Root
+Directory** as the repo root (don't set it to `server` — that's the other
+project, see §2), and it should auto-detect `vercel.json`. Set the same
+four `EXPO_PUBLIC_*` environment variables described in §3 in this
+project's settings before the first deploy (Metro inlines them into the
+bundle at build time, so they need to be set _before_ you build, and
+changing them later means triggering a redeploy, not just editing a
+running server's config). Every push to your default branch then
+redeploys it automatically.
 
 ## 1. Supabase
 
@@ -58,19 +92,28 @@ Then run the `pg_cron`/`pg_net` SQL from that README (or use the dashboard's
 Database → Cron Jobs page) so it actually fires daily — deploying the
 function alone doesn't schedule it.
 
-## 2. Vercel (`server/`)
+## 2. GitHub, then Vercel (`server/`)
 
-Full instructions are in `server/README.md`; summary:
+Vercel deploys from a git repo, not from this sandbox directly, so this
+repo needs to be on GitHub first:
 
-1. In the Vercel dashboard, create a new project pointed at this repo with
-   **Root Directory** set to `server`.
-2. Set these in the project's Environment Variables (never in the Expo
-   app's `.env`): `USDA_API_KEY` (free key from
+1. Create a new (empty — no README/license/gitignore) repo on GitHub, then
+   `git remote add origin <url>` and `git push -u origin master` from this
+   codebase.
+2. In the Vercel dashboard, **Add New… → Project → Import** that repo, and
+   set **Root Directory** to `server`. This becomes its own Vercel project,
+   separate from the web-preview one in §0 — one repo, two Vercel projects,
+   each with a different Root Directory, both redeploying automatically on
+   every push to your default branch (that's the "GitHub triggers Vercel"
+   piece: no manual `vercel deploy` needed after this one-time import).
+3. Set these in that project's Environment Variables (never in the Expo
+   app's `.env` — see `server/README.md` for the full explanation of why):
+   `USDA_API_KEY` (free key from
    [api.data.gov](https://api.data.gov/signup/)), `INSTACART_API_KEY` and
    `INSTACART_ENVIRONMENT` (`development` until Instacart grants production
    access — see `server/lib/instacart.ts`'s header comment), and
    `APP_SHARED_SECRET` (any long random string you generate yourself).
-3. Deploy. Copy the resulting URL (e.g.
+4. Deploy. Copy the resulting URL (e.g.
    `https://family-dinner-api.vercel.app`).
 
 ## 3. Wire the app to both, and build with EAS
