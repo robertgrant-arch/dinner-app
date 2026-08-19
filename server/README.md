@@ -35,7 +35,8 @@ npx vercel dev          # requires `npx vercel login` first
 This folder is meant to be its own Vercel project within this repo (a
 common monorepo pattern): when creating the project in the Vercel
 dashboard, point it at this repo and set **Root Directory** to `server`.
-Add `USDA_API_KEY`, `INSTACART_API_KEY`, and `APP_SHARED_SECRET` in the
+Add `USDA_API_KEY`, `INSTACART_API_KEY`, `INSTACART_ENVIRONMENT` (`development`
+until you have Production Instacart access), and `APP_SHARED_SECRET` in the
 project's Environment Variables — never in the Expo app's `.env`. Once
 deployed, put the resulting URL (e.g. `https://family-dinner-api.vercel.app`)
 in the Expo app's `.env` as `EXPO_PUBLIC_API_BASE_URL`, and the same

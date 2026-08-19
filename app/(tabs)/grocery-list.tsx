@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 
 import { Text, View } from '@/components/Themed';
 import { formatWeekRange, getWeekDates, toISODate } from '@/lib/date';
@@ -11,6 +12,7 @@ import {
   setGroceryItemChecked,
 } from '@/lib/grocery';
 import { subscribeToMealIngredients } from '@/lib/ingredients';
+import { createInstacartList } from '@/lib/instacart';
 import { fetchMealsForRange, subscribeToMeals } from '@/lib/meals';
 import { useAppStore } from '@/lib/store';
 import type { MealWithDetails } from '@/types/database';
@@ -22,11 +24,13 @@ export default function GroceryListScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
+  const [sendingToInstacart, setSendingToInstacart] = useState(false);
   const [error, setError] = useState('');
 
   const weekDates = useMemo(() => getWeekDates(weekOffset), [weekOffset]);
   const items = useMemo(() => mergeGroceryItems(meals), [meals]);
-  const neededCount = items.filter((item) => !item.checked).length;
+  const neededItems = useMemo(() => items.filter((item) => !item.checked), [items]);
+  const neededCount = neededItems.length;
 
   // Same out-of-order-response guard as the weekly planner (see
   // app/(tabs)/index.tsx) — needed here too since switching weeks or
@@ -113,6 +117,21 @@ export default function GroceryListScreen() {
     }
   }
 
+  async function handleSendToInstacart() {
+    if (!household || neededItems.length === 0) return;
+    setSendingToInstacart(true);
+    setError('');
+    try {
+      const title = `${household.name} — ${weekOffset === 0 ? 'This Week' : formatWeekRange(weekDates)}`;
+      const url = await createInstacartList(title, neededItems);
+      await WebBrowser.openBrowserAsync(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not open Instacart.');
+    } finally {
+      setSendingToInstacart(false);
+    }
+  }
+
   return (
     <View style={styles.container}>
       <View style={styles.weekSelector}>
@@ -138,11 +157,26 @@ export default function GroceryListScreen() {
       </View>
 
       {!loading && items.length > 0 && (
-        <Text style={styles.summary}>
-          {neededCount === 0
-            ? 'Everything is checked off'
-            : `${neededCount} item${neededCount === 1 ? '' : 's'} to buy`}
-        </Text>
+        <View style={styles.summaryRow}>
+          <Text style={styles.summary}>
+            {neededCount === 0
+              ? 'Everything is checked off'
+              : `${neededCount} item${neededCount === 1 ? '' : 's'} to buy`}
+          </Text>
+          {neededCount > 0 && (
+            <Pressable
+              style={[styles.instacartButton, sendingToInstacart && styles.disabled]}
+              disabled={sendingToInstacart}
+              onPress={handleSendToInstacart}
+            >
+              {sendingToInstacart ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={styles.instacartButtonText}>Send to Instacart</Text>
+              )}
+            </Pressable>
+          )}
+        </View>
       )}
 
       {loading ? (
@@ -218,11 +252,32 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 10,
+    gap: 12,
+  },
   summary: {
     fontSize: 13,
     opacity: 0.5,
-    paddingHorizontal: 20,
-    paddingBottom: 8,
+    flexShrink: 1,
+  },
+  instacartButton: {
+    backgroundColor: '#0AAD0A',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  instacartButtonText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  disabled: {
+    opacity: 0.5,
   },
   list: {
     paddingHorizontal: 16,
