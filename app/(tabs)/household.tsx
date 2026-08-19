@@ -1,8 +1,15 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, Share, StyleSheet } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Share,
+  StyleSheet,
+} from 'react-native';
 import { useFocusEffect } from 'expo-router';
 
-import { Text, View } from '@/components/Themed';
+import { Text, useThemeColor, View } from '@/components/Themed';
 import { createInviteCode, fetchHouseholdMembers } from '@/lib/household';
 import { registerForPushNotifications } from '@/lib/push-notifications';
 import { supabase } from '@/lib/supabase';
@@ -12,23 +19,41 @@ import type { HouseholdMember } from '@/types/database';
 export default function HouseholdScreen() {
   const household = useAppStore((s) => s.household);
   const currentMember = useAppStore((s) => s.member);
+  // ScrollView (unlike the Themed View it replaced as this screen's root)
+  // doesn't auto-theme its background, so without this it stays on the
+  // platform default (white) in dark mode while Themed Text switches to a
+  // light color on top of it — same class of bug as MealEditSheet's Modal.
+  const backgroundColor = useThemeColor({}, 'background');
   const [members, setMembers] = useState<HouseholdMember[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [membersError, setMembersError] = useState('');
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [generatingCode, setGeneratingCode] = useState(false);
+  const [inviteError, setInviteError] = useState('');
   const [registeringPush, setRegisteringPush] = useState(false);
   const [pushMessage, setPushMessage] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
 
-  const loadMembers = useCallback(async () => {
-    if (!household) return;
-    setLoadingMembers(true);
-    try {
-      const data = await fetchHouseholdMembers(household.id);
-      setMembers(data);
-    } finally {
-      setLoadingMembers(false);
-    }
-  }, [household]);
+  const loadMembers = useCallback(
+    async (isRefresh = false) => {
+      if (!household) return;
+      if (!isRefresh) setLoadingMembers(true);
+      setMembersError('');
+      try {
+        const data = await fetchHouseholdMembers(household.id);
+        setMembers(data);
+      } catch (e) {
+        console.warn('[household] failed to load members:', e);
+        setMembersError(e instanceof Error ? e.message : 'Could not load household members.');
+      } finally {
+        setLoadingMembers(false);
+        setRefreshing(false);
+      }
+    },
+    [household]
+  );
 
   // useFocusEffect fires on initial mount too, so this alone covers both
   // "screen just opened" and "coming back to this tab after editing elsewhere".
@@ -38,27 +63,48 @@ export default function HouseholdScreen() {
     }, [loadMembers])
   );
 
+  function handleRefresh() {
+    setRefreshing(true);
+    loadMembers(true);
+  }
+
   async function handleGetInviteCode() {
     if (!household) return;
     setGeneratingCode(true);
+    setInviteError('');
     try {
       const code = await createInviteCode(household.id);
       setInviteCode(code);
     } catch (e) {
-      console.warn('[household] failed to create invite code:', e);
+      setInviteError(e instanceof Error ? e.message : 'Could not create an invite code.');
     } finally {
       setGeneratingCode(false);
     }
   }
 
   async function handleShare(code: string) {
-    await Share.share({
-      message: `Join our Family Dinner household! Open the app and enter this invite code: ${code}`,
-    });
+    try {
+      await Share.share({
+        message: `Join our Family Dinner household! Open the app and enter this invite code: ${code}`,
+      });
+    } catch (e) {
+      console.warn('[household] share sheet failed:', e);
+    }
   }
 
   async function handleSignOut() {
-    await supabase.auth.signOut();
+    setSigningOut(true);
+    setSignOutError('');
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      // On success, AuthProvider's onAuthStateChange listener clears the
+      // session and the root layout redirects to sign-in — no local state
+      // reset needed here.
+    } catch (e) {
+      setSignOutError(e instanceof Error ? e.message : 'Could not sign out. Try again.');
+      setSigningOut(false);
+    }
   }
 
   async function handleEnableReminders() {
@@ -87,14 +133,18 @@ export default function HouseholdScreen() {
 
   if (!household) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, styles.centerFill]}>
         <ActivityIndicator />
       </View>
     );
   }
 
   return (
-    <View style={styles.container}>
+    <ScrollView
+      style={[styles.container, { backgroundColor }]}
+      contentContainerStyle={styles.content}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
+    >
       <Text style={styles.householdName}>{household.name}</Text>
 
       <Text style={styles.sectionTitle}>Members</Text>
@@ -114,6 +164,14 @@ export default function HouseholdScreen() {
           </View>
         ))
       )}
+      {membersError ? (
+        <View style={styles.errorRow}>
+          <Text style={styles.errorText}>{membersError}</Text>
+          <Pressable onPress={() => loadMembers()}>
+            <Text style={styles.retryText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       <Text style={styles.sectionTitle}>Invite someone</Text>
       {inviteCode ? (
@@ -136,6 +194,7 @@ export default function HouseholdScreen() {
           )}
         </Pressable>
       )}
+      {inviteError ? <Text style={styles.errorText}>{inviteError}</Text> : null}
 
       <Text style={styles.sectionTitle}>Notifications</Text>
       <Pressable
@@ -151,18 +210,35 @@ export default function HouseholdScreen() {
       </Pressable>
       {pushMessage ? <Text style={styles.pushMessage}>{pushMessage}</Text> : null}
 
-      <Pressable style={styles.signOutButton} onPress={handleSignOut}>
-        <Text style={styles.signOutText}>Sign out</Text>
+      <Pressable
+        style={[styles.signOutButton, signingOut && styles.buttonDisabled]}
+        disabled={signingOut}
+        onPress={handleSignOut}
+      >
+        {signingOut ? (
+          <ActivityIndicator color="#DC2626" />
+        ) : (
+          <Text style={styles.signOutText}>Sign out</Text>
+        )}
       </Pressable>
-    </View>
+      {signOutError ? (
+        <Text style={[styles.errorText, styles.signOutError]}>{signOutError}</Text>
+      ) : null}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  content: {
     padding: 24,
     gap: 8,
+  },
+  centerFill: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   householdName: {
     fontSize: 24,
@@ -202,6 +278,21 @@ const styles = StyleSheet.create({
     opacity: 0.5,
     marginLeft: 'auto',
   },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 4,
+  },
+  errorText: {
+    color: '#DC2626',
+    fontSize: 13,
+  },
+  retryText: {
+    color: '#4F46E5',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   inviteBox: {
     gap: 10,
   },
@@ -239,5 +330,8 @@ const styles = StyleSheet.create({
     color: '#DC2626',
     fontSize: 15,
     fontWeight: '500',
+  },
+  signOutError: {
+    textAlign: 'center',
   },
 });

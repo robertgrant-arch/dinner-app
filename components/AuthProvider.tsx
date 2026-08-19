@@ -18,6 +18,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const setAuthLoading = useAppStore((s) => s.setAuthLoading);
   const setMembership = useAppStore((s) => s.setMembership);
   const setMembershipLoading = useAppStore((s) => s.setMembershipLoading);
+  const setMembershipError = useAppStore((s) => s.setMembershipError);
   const reset = useAppStore((s) => s.reset);
 
   useEffect(() => {
@@ -58,9 +59,16 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
 
     setMembershipLoading(true);
-    fetchMembership().then(({ household, member }) => {
-      setMembership(household, member);
-    });
+    fetchMembership()
+      .then(({ household, member }) => {
+        setMembership(household, member);
+      })
+      .catch((e) => {
+        console.warn('[AuthProvider] failed to fetch membership:', e);
+        setMembershipError(
+          e instanceof Error ? e.message : 'Could not load your household. Try again.'
+        );
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.user.id, authLoading]);
 
@@ -72,4 +80,23 @@ export async function refreshMembership() {
   const setMembership = useAppStore.getState().setMembership;
   const { household, member } = await fetchMembership();
   setMembership(household, member);
+}
+
+/**
+ * Call to retry after a membership fetch failure (see membershipError in the
+ * store). Mirrors the effect in AuthProvider above but is callable on demand
+ * from a retry button rather than only on session change.
+ */
+export async function retryMembership() {
+  const { setMembership, setMembershipLoading, setMembershipError } = useAppStore.getState();
+  setMembershipLoading(true);
+  try {
+    const { household, member } = await fetchMembership();
+    setMembership(household, member);
+  } catch (e) {
+    console.warn('[AuthProvider] retry membership fetch failed:', e);
+    setMembershipError(
+      e instanceof Error ? e.message : 'Could not load your household. Try again.'
+    );
+  }
 }

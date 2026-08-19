@@ -17,9 +17,14 @@ export async function fetchMembership(): Promise<{
     .limit(1)
     .maybeSingle();
 
+  // Deliberately NOT swallowed into `{ household: null, member: null }` here.
+  // That shape is how the app root distinguishes "signed in, never onboarded"
+  // (-> show onboarding) from a real fetch failure. A signed-in user who
+  // already belongs to a household but hits a transient network/RLS error
+  // would otherwise land on the onboarding screen and risk creating a
+  // duplicate household. Callers must catch this and show a retry state.
   if (error) {
-    console.warn('[household] failed to fetch membership:', error.message);
-    return { household: null, member: null };
+    throw error;
   }
 
   if (!data) {

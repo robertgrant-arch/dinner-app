@@ -40,25 +40,33 @@ export default function ThisWeekScreen() {
   // it could paint stale data over the week you've since navigated to.
   const latestRequestId = useRef(0);
 
-  const loadMeals = useCallback(async () => {
-    if (!household) return;
-    const requestId = ++latestRequestId.current;
-    setLoading(true);
-    try {
-      const start = toISODate(weekDates[0]);
-      const end = toISODate(weekDates[6]);
-      const data = await fetchMealsForRange(household.id, start, end);
-      if (requestId !== latestRequestId.current) return; // a newer request has since started
-      setMeals(data);
-    } catch (e) {
-      console.warn('[planner] failed to load meals:', e);
-    } finally {
-      if (requestId === latestRequestId.current) {
-        setLoading(false);
-        setRefreshing(false);
+  const loadMeals = useCallback(
+    async (isRefresh = false) => {
+      if (!household) return;
+      const requestId = ++latestRequestId.current;
+      // Pull-to-refresh already shows its own native spinner via
+      // RefreshControl — flipping the full-screen `loading` flag too would
+      // unmount the ScrollView (and that spinner with it) and swap in the
+      // full-screen ActivityIndicator instead, replacing an in-place refresh
+      // with a jarring "whole list disappears" flash.
+      if (!isRefresh) setLoading(true);
+      try {
+        const start = toISODate(weekDates[0]);
+        const end = toISODate(weekDates[6]);
+        const data = await fetchMealsForRange(household.id, start, end);
+        if (requestId !== latestRequestId.current) return; // a newer request has since started
+        setMeals(data);
+      } catch (e) {
+        console.warn('[planner] failed to load meals:', e);
+      } finally {
+        if (requestId === latestRequestId.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-    }
-  }, [household, weekDates]);
+    },
+    [household, weekDates]
+  );
 
   useEffect(() => {
     // This is the standard "fetch data when household/week changes" effect
@@ -72,7 +80,12 @@ export default function ThisWeekScreen() {
 
   useEffect(() => {
     if (!household) return;
-    fetchHouseholdMembers(household.id).then(setMembers);
+    // Not surfaced as a visible error banner: this only degrades the
+    // "who's cooking" picker/attendance names, and the household tab has
+    // its own retry-able member list for the primary view of this data.
+    fetchHouseholdMembers(household.id)
+      .then(setMembers)
+      .catch((e) => console.warn('[planner] failed to load household members:', e));
   }, [household]);
 
   // Live updates: if another household member adds/edits/removes a meal (or
@@ -80,12 +93,17 @@ export default function ThisWeekScreen() {
   // sync without a manual pull.
   useEffect(() => {
     if (!household) return;
-    const unsubMeals = subscribeToMeals(household.id, loadMeals);
+    // Wrapped in arrow functions rather than passed directly: Supabase
+    // calls this callback with a realtime payload argument, which would
+    // otherwise land in loadMeals's own `isRefresh` parameter position —
+    // an unrelated object being truthy would silently (and wrongly) skip
+    // the loading indicator for every realtime-triggered refetch.
+    const unsubMeals = subscribeToMeals(household.id, () => loadMeals());
     // meal_attendance doesn't carry household_id directly, so this can't be
     // filtered server-side the way subscribeToMeals is — it just refetches
     // the whole visible week on any attendance change anywhere in the
     // household, which is cheap enough at family scale.
-    const unsubAttendance = subscribeToMealAttendance(loadMeals);
+    const unsubAttendance = subscribeToMealAttendance(() => loadMeals());
     return () => {
       unsubMeals();
       unsubAttendance();
@@ -94,7 +112,7 @@ export default function ThisWeekScreen() {
 
   function handleRefresh() {
     setRefreshing(true);
-    loadMeals();
+    loadMeals(true);
   }
 
   const sheetMeal = sheetDate ? (mealsByDate.get(toISODate(sheetDate)) ?? null) : null;

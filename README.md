@@ -67,6 +67,47 @@ code and the Edge Function's notification-selection logic were both
 validated as far as they could be without those (see
 `supabase/functions/README.md` for exactly what was and wasn't checked).
 
+## Polish pass (step 11)
+
+A round of audit-driven fixes across the whole app, found by an independent
+review subagent and then re-verified by a second one after fixing:
+
+- **Dark-mode text/background bugs.** Plain React Native `TextInput` has no
+  default text color, so on a dark-themed background typed text was
+  invisible (placeholders remained visible, since they set their own color,
+  which made this easy to miss). Added a themed `TextInput` to
+  `components/Themed.tsx` and switched every text field (sign-in, onboarding,
+  the meal edit sheet) to it. Similarly, `MealEditSheet`'s modal content and
+  the Household screen's scrollable content don't auto-theme their
+  background the way a Themed `View` does — both now apply
+  `useThemeColor({}, 'background')` explicitly.
+- **Pull-to-refresh flashing a full-screen spinner.** The weekly planner and
+  grocery list screens used one `loading` flag for both "first load" and
+  "pull to refresh," so refreshing briefly unmounted the whole list in favor
+  of a centered spinner instead of refreshing in place. Both now take a
+  `loadX(isRefresh)` parameter and only show the full-screen spinner on first
+  load. Realtime subscription callbacks had to be wrapped in arrow functions
+  (`() => loadMeals()`) rather than passed directly, since Supabase invokes
+  them with a payload argument that would otherwise land in the `isRefresh`
+  parameter position.
+- **Household screen had no error handling or pull-to-refresh at all.** Now
+  wrapped in a `ScrollView` + `RefreshControl`, and member-list load
+  failures, invite-code failures, and sign-out failures are all surfaced
+  in-line (with a retry action where it makes sense) instead of only
+  logging to the console.
+- **A membership-fetch failure could look like "no household yet."**
+  `lib/household.ts`'s `fetchMembership()` used to catch its own errors and
+  return `{ household: null, member: null }` — the same shape as a
+  brand-new user who hasn't onboarded. A transient network or permissions
+  error would therefore route an existing user to the "create or join a
+  household" screen, risking a duplicate household. `fetchMembership` now
+  throws on error; the store gained a `membershipError` field, and the root
+  layout shows a dedicated "Couldn't load your household — Try again" screen
+  instead of falling through to onboarding when that happens.
+- Minor: the weekly planner's household-members fetch (used for the "who's
+  cooking" picker) now logs a warning on failure instead of leaving an
+  unhandled promise rejection.
+
 ## One-time Supabase auth setting
 
 Magic-link sign-in redirects back into the app via `familydinner://auth/callback`.
@@ -108,5 +149,5 @@ Following the build guide's prompt series:
 - [x] 8. Weekly grocery list
 - [x] 9. Instacart handoff
 - [x] 10. Dinner push notifications
-- [ ] 11. Polish pass
+- [x] 11. Polish pass
 - [ ] 12. Deploy

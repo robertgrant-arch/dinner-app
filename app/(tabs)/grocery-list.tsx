@@ -37,25 +37,32 @@ export default function GroceryListScreen() {
   // pulling to refresh can fire overlapping fetches.
   const latestRequestId = useRef(0);
 
-  const loadMeals = useCallback(async () => {
-    if (!household) return;
-    const requestId = ++latestRequestId.current;
-    setLoading(true);
-    try {
-      const start = toISODate(weekDates[0]);
-      const end = toISODate(weekDates[6]);
-      const data = await fetchMealsForRange(household.id, start, end);
-      if (requestId !== latestRequestId.current) return;
-      setMeals(data);
-    } catch (e) {
-      console.warn('[grocery-list] failed to load meals:', e);
-    } finally {
-      if (requestId === latestRequestId.current) {
-        setLoading(false);
-        setRefreshing(false);
+  const loadMeals = useCallback(
+    async (isRefresh = false) => {
+      if (!household) return;
+      const requestId = ++latestRequestId.current;
+      // Pull-to-refresh already shows its own native spinner via
+      // RefreshControl — flipping the full-screen `loading` flag too would
+      // swap the whole list out for a full-screen spinner instead of
+      // refreshing in place (see the matching comment in app/(tabs)/index.tsx).
+      if (!isRefresh) setLoading(true);
+      try {
+        const start = toISODate(weekDates[0]);
+        const end = toISODate(weekDates[6]);
+        const data = await fetchMealsForRange(household.id, start, end);
+        if (requestId !== latestRequestId.current) return;
+        setMeals(data);
+      } catch (e) {
+        console.warn('[grocery-list] failed to load meals:', e);
+      } finally {
+        if (requestId === latestRequestId.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-    }
-  }, [household, weekDates]);
+    },
+    [household, weekDates]
+  );
 
   useEffect(() => {
     // Standard fetch-on-mount/dependency-change pattern — see the matching
@@ -70,8 +77,12 @@ export default function GroceryListScreen() {
   // device or another family member's.
   useEffect(() => {
     if (!household) return;
-    const unsubMeals = subscribeToMeals(household.id, loadMeals);
-    const unsubIngredients = subscribeToMealIngredients(loadMeals);
+    // Wrapped in arrow functions, not passed directly — see the matching
+    // comment in app/(tabs)/index.tsx: Supabase calls this with a realtime
+    // payload argument that would otherwise land in loadMeals's own
+    // `isRefresh` parameter position.
+    const unsubMeals = subscribeToMeals(household.id, () => loadMeals());
+    const unsubIngredients = subscribeToMealIngredients(() => loadMeals());
     return () => {
       unsubMeals();
       unsubIngredients();
@@ -80,7 +91,7 @@ export default function GroceryListScreen() {
 
   function handleRefresh() {
     setRefreshing(true);
-    loadMeals();
+    loadMeals(true);
   }
 
   async function handleToggleItem(item: GroceryItem) {

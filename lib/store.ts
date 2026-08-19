@@ -10,13 +10,19 @@ interface AppState {
   setSession: (session: Session | null) => void;
   setAuthLoading: (loading: boolean) => void;
 
-  // Household membership (null household + membershipLoading=false means
-  // "signed in, but hasn't created/joined a household yet" -> onboarding).
+  // Household membership (null household + membershipLoading=false +
+  // membershipError='' means "signed in, but hasn't created/joined a
+  // household yet" -> onboarding). A non-empty membershipError means the
+  // fetch itself failed (network/RLS/etc) — that must NOT be treated as
+  // "no household", or a user who already belongs to one could be routed to
+  // onboarding and create a duplicate.
   household: Household | null;
   member: HouseholdMember | null;
   membershipLoading: boolean;
+  membershipError: string;
   setMembership: (household: Household | null, member: HouseholdMember | null) => void;
   setMembershipLoading: (loading: boolean) => void;
+  setMembershipError: (error: string) => void;
 
   reset: () => void;
 }
@@ -30,8 +36,11 @@ export const useAppStore = create<AppState>((set) => ({
   household: null,
   member: null,
   membershipLoading: true,
-  setMembership: (household, member) => set({ household, member, membershipLoading: false }),
+  membershipError: '',
+  setMembership: (household, member) =>
+    set({ household, member, membershipLoading: false, membershipError: '' }),
   setMembershipLoading: (membershipLoading) => set({ membershipLoading }),
+  setMembershipError: (membershipError) => set({ membershipError, membershipLoading: false }),
 
   reset: () =>
     set({
@@ -39,5 +48,6 @@ export const useAppStore = create<AppState>((set) => ({
       household: null,
       member: null,
       membershipLoading: true,
+      membershipError: '',
     }),
 }));

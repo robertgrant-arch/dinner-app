@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 
 import { refreshMembership } from '@/components/AuthProvider';
-import { Text, View } from '@/components/Themed';
+import { Text, TextInput, View } from '@/components/Themed';
 import { createHousehold, joinHousehold } from '@/lib/household';
 
 type Mode = 'choose' | 'create' | 'join';

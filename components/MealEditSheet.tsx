@@ -7,10 +7,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
 } from 'react-native';
 
-import { Text, View } from '@/components/Themed';
+import { Text, TextInput, useThemeColor, View } from '@/components/Themed';
 import { setAttendance } from '@/lib/attendance';
 import { formatDayName, formatShortDate, toISODate } from '@/lib/date';
 import { trimTrailingZero } from '@/lib/format';
@@ -54,6 +53,11 @@ export function MealEditSheet({
 }: Props) {
   const household = useAppStore((s) => s.household);
   const member = useAppStore((s) => s.member);
+  // Modal content doesn't inherit the app's theme automatically the way a
+  // plain screen does — without this, the sheet stayed on the platform's
+  // default (light) background in dark mode while the Themed Text inside
+  // it correctly switched to white, making most of the form unreadable.
+  const backgroundColor = useThemeColor({}, 'background');
 
   // No useEffect-based reset here on purpose: the parent mounts a fresh
   // MealEditSheet (via a `key` on date/meal id) each time a different day
@@ -290,7 +294,7 @@ export function MealEditSheet({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={styles.flex}
+        style={[styles.flex, { backgroundColor }]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View style={styles.header}>

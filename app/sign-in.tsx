@@ -5,10 +5,9 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  TextInput,
 } from 'react-native';
 
-import { Text, View } from '@/components/Themed';
+import { Text, TextInput, View } from '@/components/Themed';
 import { authRedirectTo } from '@/lib/auth-linking';
 import { supabase } from '@/lib/supabase';
 
