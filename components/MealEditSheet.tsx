@@ -13,6 +13,7 @@ import {
 import { Text, View } from '@/components/Themed';
 import { setAttendance } from '@/lib/attendance';
 import { formatDayName, formatShortDate, toISODate } from '@/lib/date';
+import { trimTrailingZero } from '@/lib/format';
 import { addIngredient, deleteIngredient, updateIngredient } from '@/lib/ingredients';
 import { estimateMacros } from '@/lib/macro-estimate';
 import { upsertMacros } from '@/lib/macros';
@@ -619,10 +620,6 @@ function parseFloatOrNull(text: string): number | null {
   if (!trimmed) return null;
   const value = parseFloat(trimmed);
   return Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-function trimTrailingZero(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, '');
 }
 
 const styles = StyleSheet.create({

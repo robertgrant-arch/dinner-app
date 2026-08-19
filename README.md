@@ -76,7 +76,7 @@ Following the build guide's prompt series:
 - [x] 5. Cook assignment + attendance
 - [x] 6. Ingredients + manual macros
 - [x] 7. Macro auto-estimate (USDA)
-- [ ] 8. Weekly grocery list
+- [x] 8. Weekly grocery list
 - [ ] 9. Instacart handoff
 - [ ] 10. Dinner push notifications
 - [ ] 11. Polish pass
