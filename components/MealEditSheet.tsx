@@ -13,14 +13,21 @@ import {
 import { Text, View } from '@/components/Themed';
 import { setAttendance } from '@/lib/attendance';
 import { formatDayName, formatShortDate, toISODate } from '@/lib/date';
+import { addIngredient, deleteIngredient, updateIngredient } from '@/lib/ingredients';
+import { upsertMacros } from '@/lib/macros';
 import { deleteMeal, upsertMeal } from '@/lib/meals';
 import { useAppStore } from '@/lib/store';
-import type { AttendanceStatus, HouseholdMember, MealWithAttendance } from '@/types/database';
+import type {
+  AttendanceStatus,
+  HouseholdMember,
+  MealIngredient,
+  MealWithDetails,
+} from '@/types/database';
 
 interface Props {
   visible: boolean;
   date: Date;
-  existingMeal: MealWithAttendance | null;
+  existingMeal: MealWithDetails | null;
   members: HouseholdMember[];
   onClose: () => void;
   onSaved: () => void;
@@ -56,10 +63,13 @@ export function MealEditSheet({
   const [cookMemberId, setCookMemberId] = useState<string | null>(
     existingMeal?.cook_member_id ?? null
   );
-  // Attendance edits save immediately per-toggle (see handleAttendanceChange)
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+
+  // --- Attendance: saves immediately per-toggle (see handleAttendanceChange)
   // rather than waiting for the main Save button — it's a single field per
   // person, not a form draft, so there's nothing to "cancel" back out of.
-  // This local map just mirrors the DB optimistically so taps feel instant.
   const [attendance, setAttendanceMap] = useState<Record<string, AttendanceStatus>>(() => {
     const map: Record<string, AttendanceStatus> = {};
     for (const row of existingMeal?.meal_attendance ?? []) {
@@ -68,9 +78,27 @@ export function MealEditSheet({
     return map;
   });
   const [savingAttendanceFor, setSavingAttendanceFor] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState('');
+
+  // --- Ingredients: also save immediately (add/remove/edit), same reasoning
+  // as attendance — each row is its own independent record, not form state.
+  const [ingredients, setIngredients] = useState<MealIngredient[]>(
+    existingMeal?.meal_ingredients ?? []
+  );
+  const [newIngredientName, setNewIngredientName] = useState('');
+  const [newIngredientQty, setNewIngredientQty] = useState('');
+  const [newIngredientUnit, setNewIngredientUnit] = useState('');
+  const [addingIngredient, setAddingIngredient] = useState(false);
+
+  // --- Macros: a small form of its own with an explicit Save action, since
+  // partial numbers mid-typing shouldn't get written on every keystroke.
+  const [calories, setCalories] = useState(existingMeal?.meal_macros?.calories?.toString() ?? '');
+  const [protein, setProtein] = useState(existingMeal?.meal_macros?.protein_g?.toString() ?? '');
+  const [carbs, setCarbs] = useState(existingMeal?.meal_macros?.carbs_g?.toString() ?? '');
+  const [fat, setFat] = useState(existingMeal?.meal_macros?.fat_g?.toString() ?? '');
+  const [macrosPerServing, setMacrosPerServing] = useState(
+    existingMeal?.meal_macros?.per_serving ?? true
+  );
+  const [savingMacros, setSavingMacros] = useState(false);
 
   async function handleSave() {
     if (!household || !member || !title.trim()) return;
@@ -120,6 +148,74 @@ export function MealEditSheet({
       setError(e instanceof Error ? e.message : 'Could not update attendance.');
     } finally {
       setSavingAttendanceFor(null);
+    }
+  }
+
+  async function handleAddIngredient() {
+    if (!existingMeal || !newIngredientName.trim()) return;
+    setAddingIngredient(true);
+    setError('');
+    try {
+      const row = await addIngredient(
+        existingMeal.id,
+        newIngredientName.trim(),
+        parseFloatOrNull(newIngredientQty),
+        newIngredientUnit.trim() || null
+      );
+      setIngredients((prev) => [...prev, row]);
+      setNewIngredientName('');
+      setNewIngredientQty('');
+      setNewIngredientUnit('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add that ingredient.');
+    } finally {
+      setAddingIngredient(false);
+    }
+  }
+
+  async function handleRemoveIngredient(id: string) {
+    const previous = ingredients;
+    setIngredients((prev) => prev.filter((i) => i.id !== id)); // optimistic
+    try {
+      await deleteIngredient(id);
+    } catch (e) {
+      setIngredients(previous); // revert on failure
+      setError(e instanceof Error ? e.message : 'Could not remove that ingredient.');
+    }
+  }
+
+  async function handleToggleHaveAtHome(ingredient: MealIngredient) {
+    const nextValue = !ingredient.have_at_home;
+    setIngredients((prev) =>
+      prev.map((i) => (i.id === ingredient.id ? { ...i, have_at_home: nextValue } : i))
+    );
+    try {
+      await updateIngredient(ingredient.id, { have_at_home: nextValue });
+    } catch (e) {
+      setIngredients((prev) =>
+        prev.map((i) => (i.id === ingredient.id ? { ...i, have_at_home: !nextValue } : i))
+      );
+      setError(e instanceof Error ? e.message : 'Could not update that ingredient.');
+    }
+  }
+
+  async function handleSaveMacros() {
+    if (!existingMeal) return;
+    setSavingMacros(true);
+    setError('');
+    try {
+      await upsertMacros({
+        meal_id: existingMeal.id,
+        calories: parseIntOrNull(calories),
+        protein_g: parseFloatOrNull(protein),
+        carbs_g: parseFloatOrNull(carbs),
+        fat_g: parseFloatOrNull(fat),
+        per_serving: macrosPerServing,
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save macros.');
+    } finally {
+      setSavingMacros(false);
     }
   }
 
@@ -252,11 +348,152 @@ export function MealEditSheet({
                   </View>
                 </View>
               ))}
+
+              <Text style={styles.label}>Ingredients</Text>
+              {ingredients.map((ing) => (
+                <View key={ing.id} style={styles.ingredientRow}>
+                  <Pressable
+                    style={[styles.checkbox, ing.have_at_home && styles.checkboxChecked]}
+                    onPress={() => handleToggleHaveAtHome(ing)}
+                    hitSlop={8}
+                  >
+                    {ing.have_at_home && <Text style={styles.checkboxMark}>✓</Text>}
+                  </Pressable>
+                  <Text
+                    style={[styles.ingredientText, ing.have_at_home && styles.ingredientTextMuted]}
+                  >
+                    {ing.quantity ? `${trimTrailingZero(ing.quantity)} ` : ''}
+                    {ing.unit ? `${ing.unit} ` : ''}
+                    {ing.name}
+                  </Text>
+                  <Pressable onPress={() => handleRemoveIngredient(ing.id)} hitSlop={8}>
+                    <Text style={styles.removeText}>Remove</Text>
+                  </Pressable>
+                </View>
+              ))}
+              {ingredients.length > 0 && (
+                <Text style={styles.hint}>
+                  Checked = already have it, skip on the grocery list.
+                </Text>
+              )}
+
+              <View style={styles.addIngredientRow}>
+                <TextInput
+                  style={[styles.input, styles.ingredientNameInput]}
+                  placeholder="Ingredient"
+                  placeholderTextColor="#9BA1A6"
+                  value={newIngredientName}
+                  onChangeText={setNewIngredientName}
+                  onSubmitEditing={handleAddIngredient}
+                />
+                <TextInput
+                  style={[styles.input, styles.ingredientSmallInput]}
+                  placeholder="Qty"
+                  placeholderTextColor="#9BA1A6"
+                  keyboardType="decimal-pad"
+                  value={newIngredientQty}
+                  onChangeText={setNewIngredientQty}
+                />
+                <TextInput
+                  style={[styles.input, styles.ingredientSmallInput]}
+                  placeholder="Unit"
+                  placeholderTextColor="#9BA1A6"
+                  value={newIngredientUnit}
+                  onChangeText={setNewIngredientUnit}
+                />
+              </View>
+              <Pressable
+                style={[
+                  styles.secondaryButton,
+                  (addingIngredient || !newIngredientName.trim()) && styles.disabled,
+                ]}
+                disabled={addingIngredient || !newIngredientName.trim()}
+                onPress={handleAddIngredient}
+              >
+                {addingIngredient ? (
+                  <ActivityIndicator />
+                ) : (
+                  <Text style={styles.secondaryButtonText}>+ Add ingredient</Text>
+                )}
+              </Pressable>
+
+              <Text style={styles.label}>Macros</Text>
+              <View style={styles.segmentedControl}>
+                <Pressable
+                  style={[styles.segment, macrosPerServing && styles.segmentSelected]}
+                  onPress={() => setMacrosPerServing(true)}
+                >
+                  <Text
+                    style={[styles.segmentText, macrosPerServing && styles.segmentTextSelected]}
+                  >
+                    Per serving
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.segment, !macrosPerServing && styles.segmentSelected]}
+                  onPress={() => setMacrosPerServing(false)}
+                >
+                  <Text
+                    style={[styles.segmentText, !macrosPerServing && styles.segmentTextSelected]}
+                  >
+                    Whole recipe
+                  </Text>
+                </Pressable>
+              </View>
+              <View style={styles.macrosGrid}>
+                <View style={styles.macroField}>
+                  <Text style={styles.macroLabel}>Calories</Text>
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="number-pad"
+                    value={calories}
+                    onChangeText={setCalories}
+                  />
+                </View>
+                <View style={styles.macroField}>
+                  <Text style={styles.macroLabel}>Protein (g)</Text>
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="decimal-pad"
+                    value={protein}
+                    onChangeText={setProtein}
+                  />
+                </View>
+                <View style={styles.macroField}>
+                  <Text style={styles.macroLabel}>Carbs (g)</Text>
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="decimal-pad"
+                    value={carbs}
+                    onChangeText={setCarbs}
+                  />
+                </View>
+                <View style={styles.macroField}>
+                  <Text style={styles.macroLabel}>Fat (g)</Text>
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="decimal-pad"
+                    value={fat}
+                    onChangeText={setFat}
+                  />
+                </View>
+              </View>
+              <Pressable
+                style={[styles.secondaryButton, savingMacros && styles.disabled]}
+                disabled={savingMacros}
+                onPress={handleSaveMacros}
+              >
+                {savingMacros ? (
+                  <ActivityIndicator />
+                ) : (
+                  <Text style={styles.secondaryButtonText}>Save macros</Text>
+                )}
+              </Pressable>
             </>
           ) : (
             <Text style={styles.hint}>
-              Save the meal first, then reopen it to set who&apos;s actually going to be there —
-              everyone defaults to &quot;in&quot;.
+              Save the meal first, then reopen it to set who&apos;s in, add ingredients, and log
+              macros.
             </Text>
           )}
 
@@ -279,6 +516,26 @@ export function MealEditSheet({
       </KeyboardAvoidingView>
     </Modal>
   );
+}
+
+// Negative calories/grams/quantities aren't meaningful — reject rather than
+// silently store and later display something like "-500 cal".
+function parseIntOrNull(text: string): number | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const value = parseInt(trimmed, 10);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function parseFloatOrNull(text: string): number | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const value = parseFloat(trimmed);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function trimTrailingZero(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, '');
 }
 
 const styles = StyleSheet.create({
@@ -366,6 +623,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: '#D1D5DB',
+    alignSelf: 'flex-start',
   },
   segment: {
     paddingHorizontal: 12,
@@ -386,6 +644,79 @@ const styles = StyleSheet.create({
     opacity: 0.5,
     marginTop: 8,
     fontStyle: 'italic',
+  },
+  ingredientRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
+  },
+  ingredientText: {
+    flex: 1,
+    fontSize: 15,
+  },
+  ingredientTextMuted: {
+    opacity: 0.4,
+    textDecorationLine: 'line-through',
+  },
+  removeText: {
+    fontSize: 13,
+    color: '#DC2626',
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: '#4F46E5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxChecked: {
+    backgroundColor: '#4F46E5',
+  },
+  checkboxMark: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  addIngredientRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  ingredientNameInput: {
+    flex: 1,
+  },
+  ingredientSmallInput: {
+    width: 64,
+  },
+  secondaryButton: {
+    borderWidth: 1,
+    borderColor: '#4F46E5',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  secondaryButtonText: {
+    color: '#4F46E5',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  macrosGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 10,
+  },
+  macroField: {
+    width: '47%',
+  },
+  macroLabel: {
+    fontSize: 12,
+    opacity: 0.5,
+    marginBottom: 4,
   },
   errorText: {
     color: '#DC2626',

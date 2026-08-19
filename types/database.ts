@@ -53,9 +53,18 @@ export interface MealAttendance {
   status: AttendanceStatus;
 }
 
-/** A Meal with its attendance rows embedded (via a PostgREST nested select). */
-export interface MealWithAttendance extends Meal {
+/**
+ * A Meal with its attendance, ingredients, and macros embedded (via a
+ * PostgREST nested select) — one round trip for everything the weekly
+ * planner and the edit sheet need. meal_macros comes back as a single
+ * object (or null), not an array, because meal_id is that table's primary
+ * key — PostgREST detects the FK is unique and treats it as a one-to-one
+ * relationship.
+ */
+export interface MealWithDetails extends Meal {
   meal_attendance: Pick<MealAttendance, 'member_id' | 'status'>[];
+  meal_ingredients: MealIngredient[];
+  meal_macros: MealMacros | null;
 }
 
 export interface MealIngredient {

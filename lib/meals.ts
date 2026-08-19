@@ -1,24 +1,25 @@
 import { supabase } from '@/lib/supabase';
-import type { Meal, MealWithAttendance } from '@/types/database';
+import type { Meal, MealWithDetails } from '@/types/database';
 
 export async function fetchMealsForRange(
   householdId: string,
   startDate: string,
   endDate: string
-): Promise<MealWithAttendance[]> {
-  // Attendance is embedded via PostgREST's nested-select (it follows the
-  // meal_attendance.meal_id -> meals.id foreign key) so the weekly planner
-  // can show "4/5 in" badges without an extra round trip per day.
+): Promise<MealWithDetails[]> {
+  // Attendance/ingredients/macros are embedded via PostgREST's nested-select
+  // (following each table's meal_id -> meals.id foreign key) so the weekly
+  // planner and edit sheet get everything in one round trip instead of
+  // fetching per-meal on open.
   const { data, error } = await supabase
     .from('meals')
-    .select('*, meal_attendance(member_id, status)')
+    .select('*, meal_attendance(member_id, status), meal_ingredients(*), meal_macros(*)')
     .eq('household_id', householdId)
     .gte('meal_date', startDate)
     .lte('meal_date', endDate)
     .order('meal_date', { ascending: true });
 
   if (error) throw error;
-  return data as MealWithAttendance[];
+  return data as MealWithDetails[];
 }
 
 export interface MealInput {

@@ -6,14 +6,15 @@ import { Text, View } from '@/components/Themed';
 import { formatDayName, formatWeekRange, getWeekDates, isToday, toISODate } from '@/lib/date';
 import { fetchHouseholdMembers } from '@/lib/household';
 import { fetchMealsForRange, subscribeToMealAttendance, subscribeToMeals } from '@/lib/meals';
+import { toPerServingDisplay } from '@/lib/macros';
 import { useAppStore } from '@/lib/store';
-import type { HouseholdMember, MealWithAttendance } from '@/types/database';
+import type { HouseholdMember, MealWithDetails } from '@/types/database';
 
 export default function ThisWeekScreen() {
   const household = useAppStore((s) => s.household);
   const currentMember = useAppStore((s) => s.member);
   const [weekOffset, setWeekOffset] = useState(0);
-  const [meals, setMeals] = useState<MealWithAttendance[]>([]);
+  const [meals, setMeals] = useState<MealWithDetails[]>([]);
   const [members, setMembers] = useState<HouseholdMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -22,7 +23,7 @@ export default function ThisWeekScreen() {
 
   const weekDates = useMemo(() => getWeekDates(weekOffset), [weekOffset]);
   const mealsByDate = useMemo(() => {
-    const map = new Map<string, MealWithAttendance>();
+    const map = new Map<string, MealWithDetails>();
     for (const meal of meals) map.set(meal.meal_date, meal);
     return map;
   }, [meals]);
@@ -166,6 +167,7 @@ export default function ThisWeekScreen() {
                   ).length
                 : 0;
               const totalCount = members.length;
+              const macroBadgeText = meal ? formatMacroBadge(meal) : '';
 
               return (
                 <Pressable
@@ -198,6 +200,9 @@ export default function ThisWeekScreen() {
                             </Text>
                           )}
                         </View>
+                        {macroBadgeText ? (
+                          <Text style={styles.macroBadge}>{macroBadgeText}</Text>
+                        ) : null}
                       </>
                     ) : (
                       <Text style={styles.addDinner}>+ Add dinner</Text>
@@ -211,6 +216,16 @@ export default function ThisWeekScreen() {
       )}
 
       {sheetDate && (
+        // Keyed on date only, not on the meal's content — so a realtime
+        // update to whatever meal is currently open (someone else edits it
+        // on another device while you have it open) won't remount and blow
+        // away in-progress typing. The tradeoff: the sheet can briefly show
+        // a stale snapshot of that one meal until it's closed and reopened.
+        // That's judged safe rather than a data-integrity risk, because
+        // every write the sheet makes is either an explicit per-field
+        // operation (attendance, ingredients — never a full-state diff) or
+        // an intentional overwrite consistent with the "last write wins"
+        // behavior already documented in lib/meals.ts's upsertMeal.
         <MealEditSheet
           key={toISODate(sheetDate)}
           visible={!!sheetDate}
@@ -230,6 +245,17 @@ export default function ThisWeekScreen() {
       )}
     </View>
   );
+}
+
+function formatMacroBadge(meal: MealWithDetails): string {
+  if (!meal.meal_macros) return '';
+  const perServing = toPerServingDisplay(meal.meal_macros, meal.servings);
+  const parts: string[] = [];
+  if (perServing.calories !== null) parts.push(`${perServing.calories} cal`);
+  if (perServing.protein_g !== null) parts.push(`${perServing.protein_g}p`);
+  if (perServing.carbs_g !== null) parts.push(`${perServing.carbs_g}c`);
+  if (perServing.fat_g !== null) parts.push(`${perServing.fat_g}f`);
+  return parts.join(' · ');
 }
 
 const styles = StyleSheet.create({
@@ -363,6 +389,11 @@ const styles = StyleSheet.create({
   attendanceSummary: {
     fontSize: 12,
     opacity: 0.5,
+  },
+  macroBadge: {
+    fontSize: 12,
+    opacity: 0.5,
+    marginTop: 3,
   },
   addDinner: {
     fontSize: 15,
