@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase';
-import type { MealMacros } from '@/types/database';
+import type { MacroSource, MealMacros } from '@/types/database';
 
 export interface MacrosInput {
   meal_id: string;
@@ -8,12 +8,13 @@ export interface MacrosInput {
   carbs_g: number | null;
   fat_g: number | null;
   per_serving: boolean;
+  source: MacroSource;
 }
 
 export async function upsertMacros(input: MacrosInput): Promise<MealMacros> {
   const { data, error } = await supabase
     .from('meal_macros')
-    .upsert({ ...input, source: 'manual' }, { onConflict: 'meal_id' })
+    .upsert({ ...input }, { onConflict: 'meal_id' })
     .select()
     .single();
   if (error) throw error;

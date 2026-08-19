@@ -30,10 +30,14 @@ Copy `.env.example` to `.env` and fill in real values as they become available:
 - `EXPO_PUBLIC_API_BASE_URL` — the deployed Vercel URL for this project's `/api`
   functions (macro estimation, Instacart handoff). Wired up in steps 7 and 9.
 
+- `EXPO_PUBLIC_APP_SHARED_SECRET` — must match the Vercel project's
+  `APP_SHARED_SECRET`; sent as the `x-app-secret` header on every call to the
+  `/api` functions. Wired up in step 7.
+
 Only variables prefixed `EXPO_PUBLIC_` belong here — anything secret (Instacart API
 key, USDA API key, Supabase service role key) is a Vercel environment variable
-instead, never bundled into the mobile app. See `api/README.md` once the Vercel
-functions exist.
+instead, never bundled into the mobile app. See `server/README.md` for the Vercel
+functions themselves and how to deploy them.
 
 ## One-time Supabase auth setting
 
@@ -50,6 +54,8 @@ app/                  Expo Router screens (file-based routing)
 components/           Shared UI components (Themed Text/View, color scheme hook, etc.)
 lib/                   Shared utilities — Supabase client, env access, helpers
 types/                 Shared TypeScript types (mirrors the Supabase schema)
+supabase/              SQL migrations + RLS policy notes
+server/                Vercel serverless functions (USDA macro estimate, Instacart handoff) — separate npm project, see server/README.md
 ```
 
 ## Scripts
@@ -69,7 +75,7 @@ Following the build guide's prompt series:
 - [x] 4. Weekly planner screen
 - [x] 5. Cook assignment + attendance
 - [x] 6. Ingredients + manual macros
-- [ ] 7. Macro auto-estimate (USDA)
+- [x] 7. Macro auto-estimate (USDA)
 - [ ] 8. Weekly grocery list
 - [ ] 9. Instacart handoff
 - [ ] 10. Dinner push notifications

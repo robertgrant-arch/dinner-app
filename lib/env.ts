@@ -38,4 +38,12 @@ export const env = {
     process.env.EXPO_PUBLIC_API_BASE_URL,
     'http://localhost:3000'
   ),
+  // Sent as the x-app-secret header on every call to the Vercel API — see
+  // server/.env.example for what this actually protects against (not much,
+  // by design; it's a speed bump, not real auth).
+  appSharedSecret: requireEnv(
+    'EXPO_PUBLIC_APP_SHARED_SECRET',
+    process.env.EXPO_PUBLIC_APP_SHARED_SECRET,
+    ''
+  ),
 };

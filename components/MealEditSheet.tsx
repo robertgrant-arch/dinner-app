@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -14,12 +14,14 @@ import { Text, View } from '@/components/Themed';
 import { setAttendance } from '@/lib/attendance';
 import { formatDayName, formatShortDate, toISODate } from '@/lib/date';
 import { addIngredient, deleteIngredient, updateIngredient } from '@/lib/ingredients';
+import { estimateMacros } from '@/lib/macro-estimate';
 import { upsertMacros } from '@/lib/macros';
 import { deleteMeal, upsertMeal } from '@/lib/meals';
 import { useAppStore } from '@/lib/store';
 import type {
   AttendanceStatus,
   HouseholdMember,
+  MacroSource,
   MealIngredient,
   MealWithDetails,
 } from '@/types/database';
@@ -98,7 +100,34 @@ export function MealEditSheet({
   const [macrosPerServing, setMacrosPerServing] = useState(
     existingMeal?.meal_macros?.per_serving ?? true
   );
+  const [macrosSource, setMacrosSource] = useState<MacroSource>(
+    existingMeal?.meal_macros?.source ?? 'manual'
+  );
   const [savingMacros, setSavingMacros] = useState(false);
+  const [estimatingMacros, setEstimatingMacros] = useState(false);
+  const [skippedIngredients, setSkippedIngredients] = useState<string[]>([]);
+
+  // The parent remounts this component (via `key`) per date/meal, so an
+  // unmount mid-request is possible if the user closes the sheet while an
+  // estimate is in flight — guard the post-await setState calls so that
+  // response doesn't land on a component that's already gone.
+  const isMountedRef = useRef(true);
+  useEffect(
+    () => () => {
+      isMountedRef.current = false;
+    },
+    []
+  );
+
+  // Any hand-edit to a macro field means whatever's currently in the boxes
+  // is no longer purely the USDA estimate — relabel it "manual" so Save
+  // doesn't persist a stale "Estimated" tag over numbers the user tweaked.
+  function editMacroField(setter: (value: string) => void) {
+    return (value: string) => {
+      setter(value);
+      setMacrosSource('manual');
+    };
+  }
 
   async function handleSave() {
     if (!household || !member || !title.trim()) return;
@@ -211,11 +240,44 @@ export function MealEditSheet({
         carbs_g: parseFloatOrNull(carbs),
         fat_g: parseFloatOrNull(fat),
         per_serving: macrosPerServing,
+        source: macrosSource,
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save macros.');
     } finally {
       setSavingMacros(false);
+    }
+  }
+
+  async function handleEstimateMacros() {
+    if (!existingMeal || ingredients.length === 0) return;
+    setEstimatingMacros(true);
+    setError('');
+    setSkippedIngredients([]);
+    try {
+      const estimate = await estimateMacros(
+        ingredients.map((i) => ({ name: i.name, quantity: i.quantity, unit: i.unit })),
+        Math.max(1, parseInt(servings, 10) || existingMeal.servings || 4)
+      );
+      if (!isMountedRef.current) return;
+      // The API always returns per-serving numbers, so flip the toggle to
+      // match — otherwise these values would get divided by servings again
+      // when displayed/saved as "whole recipe".
+      setMacrosPerServing(true);
+      setCalories(estimate.calories?.toString() ?? '');
+      setProtein(estimate.protein_g?.toString() ?? '');
+      setCarbs(estimate.carbs_g?.toString() ?? '');
+      setFat(estimate.fat_g?.toString() ?? '');
+      setMacrosSource('usda_estimate');
+      setSkippedIngredients(estimate.skippedIngredients);
+    } catch (e) {
+      if (isMountedRef.current) {
+        setError(e instanceof Error ? e.message : 'Could not estimate macros.');
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setEstimatingMacros(false);
+      }
     }
   }
 
@@ -417,7 +479,32 @@ export function MealEditSheet({
                 )}
               </Pressable>
 
-              <Text style={styles.label}>Macros</Text>
+              <View style={styles.macrosHeaderRow}>
+                <Text style={[styles.label, styles.macrosHeaderLabel]}>Macros</Text>
+                {macrosSource === 'usda_estimate' && (
+                  <View style={styles.estimatedBadge}>
+                    <Text style={styles.estimatedBadgeText}>Estimated</Text>
+                  </View>
+                )}
+              </View>
+              {ingredients.length > 0 && (
+                <Pressable
+                  style={[styles.secondaryButton, estimatingMacros && styles.disabled]}
+                  disabled={estimatingMacros}
+                  onPress={handleEstimateMacros}
+                >
+                  {estimatingMacros ? (
+                    <ActivityIndicator />
+                  ) : (
+                    <Text style={styles.secondaryButtonText}>Estimate macros from ingredients</Text>
+                  )}
+                </Pressable>
+              )}
+              {skippedIngredients.length > 0 && (
+                <Text style={styles.hint}>
+                  Couldn&apos;t estimate: {skippedIngredients.join(', ')}
+                </Text>
+              )}
               <View style={styles.segmentedControl}>
                 <Pressable
                   style={[styles.segment, macrosPerServing && styles.segmentSelected]}
@@ -447,7 +534,7 @@ export function MealEditSheet({
                     style={styles.input}
                     keyboardType="number-pad"
                     value={calories}
-                    onChangeText={setCalories}
+                    onChangeText={editMacroField(setCalories)}
                   />
                 </View>
                 <View style={styles.macroField}>
@@ -456,7 +543,7 @@ export function MealEditSheet({
                     style={styles.input}
                     keyboardType="decimal-pad"
                     value={protein}
-                    onChangeText={setProtein}
+                    onChangeText={editMacroField(setProtein)}
                   />
                 </View>
                 <View style={styles.macroField}>
@@ -465,7 +552,7 @@ export function MealEditSheet({
                     style={styles.input}
                     keyboardType="decimal-pad"
                     value={carbs}
-                    onChangeText={setCarbs}
+                    onChangeText={editMacroField(setCarbs)}
                   />
                 </View>
                 <View style={styles.macroField}>
@@ -474,7 +561,7 @@ export function MealEditSheet({
                     style={styles.input}
                     keyboardType="decimal-pad"
                     value={fat}
-                    onChangeText={setFat}
+                    onChangeText={editMacroField(setFat)}
                   />
                 </View>
               </View>
@@ -702,6 +789,26 @@ const styles = StyleSheet.create({
   secondaryButtonText: {
     color: '#4F46E5',
     fontSize: 14,
+    fontWeight: '600',
+  },
+  macrosHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 14,
+  },
+  macrosHeaderLabel: {
+    marginTop: 0,
+  },
+  estimatedBadge: {
+    backgroundColor: '#E0E7FF',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  estimatedBadgeText: {
+    color: '#4F46E5',
+    fontSize: 11,
     fontWeight: '600',
   },
   macrosGrid: {
