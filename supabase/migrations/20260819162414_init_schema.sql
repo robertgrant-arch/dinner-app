@@ -69,7 +69,13 @@ create table meals (
   created_at timestamptz not null default now()
 );
 
-create index meals_household_id_meal_date_idx on meals (household_id, meal_date);
+-- One meal per household per day, enforced here (not just in the app) —
+-- the whole weekly planner UI assumes a single meal per day card. Without
+-- this, two family members opening the same empty day at once and both
+-- hitting Save race to INSERT instead of UPDATE, silently creating two
+-- rows for the same date. With it, the app's upsert (see lib/meals.ts)
+-- converges onto the same row via ON CONFLICT instead.
+create unique index meals_household_id_meal_date_key on meals (household_id, meal_date);
 
 create table meal_attendance (
   meal_id uuid not null references meals (id) on delete cascade,
