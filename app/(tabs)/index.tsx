@@ -1,14 +1,15 @@
 import { StyleSheet } from 'react-native';
 
-import EditScreenInfo from '@/components/EditScreenInfo';
 import { Text, View } from '@/components/Themed';
 
-export default function TabOneScreen() {
+// Placeholder for the weekly dinner planner.
+// Real content (week selector, day cards, add/edit meal sheet) lands in
+// build guide step 4: "Weekly planner screen".
+export default function ThisWeekScreen() {
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Tab One</Text>
-      <View style={styles.separator} lightColor="#eee" darkColor="rgba(255,255,255,0.1)" />
-      <EditScreenInfo path="app/(tabs)/index.tsx" />
+      <Text style={styles.title}>This Week</Text>
+      <Text style={styles.subtitle}>The weekly dinner planner will live here.</Text>
     </View>
   );
 }
@@ -18,14 +19,16 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 24,
   },
   title: {
-    fontSize: 20,
-    fontWeight: 'bold',
+    fontSize: 22,
+    fontWeight: '700',
   },
-  separator: {
-    marginVertical: 30,
-    height: 1,
-    width: '80%',
+  subtitle: {
+    marginTop: 8,
+    fontSize: 15,
+    opacity: 0.6,
+    textAlign: 'center',
   },
 });

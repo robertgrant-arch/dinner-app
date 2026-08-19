@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
-// `useEffect` is not invoked during server rendering, meaning
-// we can use this to determine if we're on the server or not.
+const emptySubscribe = () => () => {};
+
+// `getServerSnapshot` only runs during server rendering, `getSnapshot` runs
+// on the client after hydration — this is the React-recommended way to flip
+// a value once mounted without the cascading-render warning that a
+// setState-in-effect version triggers.
 export function useClientOnlyValue<S, C>(server: S, client: C): S | C {
-  const [value, setValue] = useState<S | C>(server);
-  useEffect(() => {
-    setValue(client);
-  }, [client]);
-
-  return value;
+  return useSyncExternalStore<S | C>(
+    emptySubscribe,
+    () => client,
+    () => server
+  );
 }
