@@ -35,6 +35,13 @@ key, USDA API key, Supabase service role key) is a Vercel environment variable
 instead, never bundled into the mobile app. See `api/README.md` once the Vercel
 functions exist.
 
+## One-time Supabase auth setting
+
+Magic-link sign-in redirects back into the app via `familydinner://auth/callback`.
+Supabase rejects redirects to URLs it doesn't recognize, so before testing sign-in,
+add that exact URL in the Supabase dashboard under Authentication → URL
+Configuration → Redirect URLs.
+
 ## Project structure
 
 ```
@@ -57,8 +64,8 @@ types/                 Shared TypeScript types (mirrors the Supabase schema)
 Following the build guide's prompt series:
 
 - [x] 1. Scaffold the project
-- [ ] 2. Supabase schema + RLS
-- [ ] 3. Auth + household onboarding
+- [x] 2. Supabase schema + RLS
+- [x] 3. Auth + household onboarding
 - [ ] 4. Weekly planner screen
 - [ ] 5. Cook assignment + attendance
 - [ ] 6. Ingredients + manual macros
