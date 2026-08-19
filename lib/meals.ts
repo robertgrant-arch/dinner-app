@@ -1,21 +1,24 @@
 import { supabase } from '@/lib/supabase';
-import type { Meal } from '@/types/database';
+import type { Meal, MealWithAttendance } from '@/types/database';
 
 export async function fetchMealsForRange(
   householdId: string,
   startDate: string,
   endDate: string
-): Promise<Meal[]> {
+): Promise<MealWithAttendance[]> {
+  // Attendance is embedded via PostgREST's nested-select (it follows the
+  // meal_attendance.meal_id -> meals.id foreign key) so the weekly planner
+  // can show "4/5 in" badges without an extra round trip per day.
   const { data, error } = await supabase
     .from('meals')
-    .select('*')
+    .select('*, meal_attendance(member_id, status)')
     .eq('household_id', householdId)
     .gte('meal_date', startDate)
     .lte('meal_date', endDate)
     .order('meal_date', { ascending: true });
 
   if (error) throw error;
-  return data as Meal[];
+  return data as MealWithAttendance[];
 }
 
 export interface MealInput {
@@ -25,6 +28,7 @@ export interface MealInput {
   notes: string | null;
   recipe_url: string | null;
   servings: number;
+  cook_member_id: string | null;
   created_by: string;
 }
 
@@ -78,6 +82,25 @@ export function subscribeToMeals(householdId: string, onChange: () => void): () 
       { event: '*', schema: 'public', table: 'meals', filter: `household_id=eq.${householdId}` },
       onChange
     )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}
+
+/**
+ * Subscribes to realtime changes on `meal_attendance`. Unlike
+ * subscribeToMeals, this can't filter by household_id server-side (the
+ * column isn't on this table — see the migration) — but Supabase Realtime
+ * still only delivers rows that pass the table's SELECT RLS policy, so a
+ * client only ever receives its own household's attendance changes even
+ * though the subscription itself is unfiltered.
+ */
+export function subscribeToMealAttendance(onChange: () => void): () => void {
+  const channel = supabase
+    .channel('meal_attendance:all')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'meal_attendance' }, onChange)
     .subscribe();
 
   return () => {

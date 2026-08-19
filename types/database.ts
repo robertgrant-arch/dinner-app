@@ -53,6 +53,11 @@ export interface MealAttendance {
   status: AttendanceStatus;
 }
 
+/** A Meal with its attendance rows embedded (via a PostgREST nested select). */
+export interface MealWithAttendance extends Meal {
+  meal_attendance: Pick<MealAttendance, 'member_id' | 'status'>[];
+}
+
 export interface MealIngredient {
   id: string;
   meal_id: string;

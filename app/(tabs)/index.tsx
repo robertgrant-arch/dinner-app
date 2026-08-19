@@ -4,24 +4,33 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet } 
 import { MealEditSheet } from '@/components/MealEditSheet';
 import { Text, View } from '@/components/Themed';
 import { formatDayName, formatWeekRange, getWeekDates, isToday, toISODate } from '@/lib/date';
-import { fetchMealsForRange, subscribeToMeals } from '@/lib/meals';
+import { fetchHouseholdMembers } from '@/lib/household';
+import { fetchMealsForRange, subscribeToMealAttendance, subscribeToMeals } from '@/lib/meals';
 import { useAppStore } from '@/lib/store';
-import type { Meal } from '@/types/database';
+import type { HouseholdMember, MealWithAttendance } from '@/types/database';
 
 export default function ThisWeekScreen() {
   const household = useAppStore((s) => s.household);
+  const currentMember = useAppStore((s) => s.member);
   const [weekOffset, setWeekOffset] = useState(0);
-  const [meals, setMeals] = useState<Meal[]>([]);
+  const [meals, setMeals] = useState<MealWithAttendance[]>([]);
+  const [members, setMembers] = useState<HouseholdMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [sheetDate, setSheetDate] = useState<Date | null>(null);
+  const [myDinnersOnly, setMyDinnersOnly] = useState(false);
 
   const weekDates = useMemo(() => getWeekDates(weekOffset), [weekOffset]);
   const mealsByDate = useMemo(() => {
-    const map = new Map<string, Meal>();
+    const map = new Map<string, MealWithAttendance>();
     for (const meal of meals) map.set(meal.meal_date, meal);
     return map;
   }, [meals]);
+  const membersById = useMemo(() => {
+    const map = new Map<string, HouseholdMember>();
+    for (const m of members) map.set(m.id, m);
+    return map;
+  }, [members]);
 
   // Guards against out-of-order responses: rapidly tapping the week arrows
   // (or pull-to-refresh while a week-change fetch is in flight) can fire
@@ -60,11 +69,26 @@ export default function ThisWeekScreen() {
     loadMeals();
   }, [loadMeals]);
 
-  // Live updates: if another household member adds/edits/removes a meal,
-  // this refetches the week so everyone stays in sync without a manual pull.
   useEffect(() => {
     if (!household) return;
-    return subscribeToMeals(household.id, loadMeals);
+    fetchHouseholdMembers(household.id).then(setMembers);
+  }, [household]);
+
+  // Live updates: if another household member adds/edits/removes a meal (or
+  // changes attendance/cook), this refetches the week so everyone stays in
+  // sync without a manual pull.
+  useEffect(() => {
+    if (!household) return;
+    const unsubMeals = subscribeToMeals(household.id, loadMeals);
+    // meal_attendance doesn't carry household_id directly, so this can't be
+    // filtered server-side the way subscribeToMeals is — it just refetches
+    // the whole visible week on any attendance change anywhere in the
+    // household, which is cheap enough at family scale.
+    const unsubAttendance = subscribeToMealAttendance(loadMeals);
+    return () => {
+      unsubMeals();
+      unsubAttendance();
+    };
   }, [household, loadMeals]);
 
   function handleRefresh() {
@@ -73,6 +97,15 @@ export default function ThisWeekScreen() {
   }
 
   const sheetMeal = sheetDate ? (mealsByDate.get(toISODate(sheetDate)) ?? null) : null;
+
+  const visibleDates = myDinnersOnly
+    ? weekDates.filter((date) => {
+        const meal = mealsByDate.get(toISODate(date));
+        if (!meal || !currentMember) return false;
+        const myStatus = meal.meal_attendance.find((a) => a.member_id === currentMember.id)?.status;
+        return (myStatus ?? 'in') === 'in';
+      })
+    : weekDates;
 
   return (
     <View style={styles.container}>
@@ -98,6 +131,13 @@ export default function ThisWeekScreen() {
         </Pressable>
       </View>
 
+      <Pressable style={styles.filterRow} onPress={() => setMyDinnersOnly((v) => !v)}>
+        <View style={[styles.checkbox, myDinnersOnly && styles.checkboxChecked]}>
+          {myDinnersOnly && <Text style={styles.checkboxMark}>✓</Text>}
+        </View>
+        <Text style={styles.filterLabel}>Just my dinners</Text>
+      </Pressable>
+
       {loading ? (
         <View style={styles.centerFill}>
           <ActivityIndicator />
@@ -107,35 +147,66 @@ export default function ThisWeekScreen() {
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
         >
-          {weekDates.map((date) => {
-            const meal = mealsByDate.get(toISODate(date));
-            return (
-              <Pressable
-                key={toISODate(date)}
-                style={[styles.dayCard, isToday(date) && styles.dayCardToday]}
-                onPress={() => setSheetDate(date)}
-              >
-                <View style={styles.dayCardDate}>
-                  <Text style={styles.dayName}>{formatDayName(date)}</Text>
-                  <Text style={styles.dayNumber}>{date.getDate()}</Text>
-                </View>
-                <View style={styles.dayCardBody}>
-                  {meal ? (
-                    <>
-                      <Text style={styles.mealTitle}>{meal.title}</Text>
-                      {meal.notes ? (
-                        <Text style={styles.mealNotes} numberOfLines={1}>
-                          {meal.notes}
-                        </Text>
-                      ) : null}
-                    </>
-                  ) : (
-                    <Text style={styles.addDinner}>+ Add dinner</Text>
-                  )}
-                </View>
-              </Pressable>
-            );
-          })}
+          {visibleDates.length === 0 ? (
+            <Text style={styles.emptyText}>No dinners this week where you&apos;re in — yet.</Text>
+          ) : (
+            visibleDates.map((date) => {
+              const meal = mealsByDate.get(toISODate(date));
+              const cook = meal?.cook_member_id ? membersById.get(meal.cook_member_id) : undefined;
+              // A member with no meal_attendance row (e.g. they joined the
+              // household after this meal was created, so the seed trigger
+              // never ran for them) defaults to "in" — same convention the
+              // myDinnersOnly filter below already uses. Filtering the raw
+              // rows instead would undercount them here.
+              const inCount = meal
+                ? members.filter(
+                    (m) =>
+                      (meal.meal_attendance.find((a) => a.member_id === m.id)?.status ?? 'in') ===
+                      'in'
+                  ).length
+                : 0;
+              const totalCount = members.length;
+
+              return (
+                <Pressable
+                  key={toISODate(date)}
+                  style={[styles.dayCard, isToday(date) && styles.dayCardToday]}
+                  onPress={() => setSheetDate(date)}
+                >
+                  <View style={styles.dayCardDate}>
+                    <Text style={styles.dayName}>{formatDayName(date)}</Text>
+                    <Text style={styles.dayNumber}>{date.getDate()}</Text>
+                  </View>
+                  <View style={styles.dayCardBody}>
+                    {meal ? (
+                      <>
+                        <Text style={styles.mealTitle}>{meal.title}</Text>
+                        <View style={styles.mealMetaRow}>
+                          {cook && (
+                            <View style={styles.metaChip}>
+                              <View style={[styles.avatar, { backgroundColor: cook.color }]}>
+                                <Text style={styles.avatarText}>
+                                  {cook.display_name.charAt(0).toUpperCase()}
+                                </Text>
+                              </View>
+                              <Text style={styles.metaChipText}>{cook.display_name}</Text>
+                            </View>
+                          )}
+                          {totalCount > 0 && (
+                            <Text style={styles.attendanceSummary}>
+                              {inCount}/{totalCount} in
+                            </Text>
+                          )}
+                        </View>
+                      </>
+                    ) : (
+                      <Text style={styles.addDinner}>+ Add dinner</Text>
+                    )}
+                  </View>
+                </Pressable>
+              );
+            })
+          )}
         </ScrollView>
       )}
 
@@ -145,6 +216,7 @@ export default function ThisWeekScreen() {
           visible={!!sheetDate}
           date={sheetDate}
           existingMeal={sheetMeal}
+          members={members}
           onClose={() => setSheetDate(null)}
           onSaved={() => {
             setSheetDate(null);
@@ -188,10 +260,44 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
+  filterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingBottom: 8,
+  },
+  checkbox: {
+    width: 18,
+    height: 18,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: '#4F46E5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxChecked: {
+    backgroundColor: '#4F46E5',
+  },
+  checkboxMark: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  filterLabel: {
+    fontSize: 14,
+    opacity: 0.7,
+  },
   list: {
     paddingHorizontal: 16,
     paddingBottom: 24,
     gap: 10,
+  },
+  emptyText: {
+    textAlign: 'center',
+    opacity: 0.5,
+    marginTop: 40,
+    fontSize: 15,
   },
   dayCard: {
     flexDirection: 'row',
@@ -227,10 +333,36 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
-  mealNotes: {
-    fontSize: 13,
+  mealMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
+  metaChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  avatar: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  metaChipText: {
+    fontSize: 12,
+    opacity: 0.6,
+  },
+  attendanceSummary: {
+    fontSize: 12,
     opacity: 0.5,
-    marginTop: 2,
   },
   addDinner: {
     fontSize: 15,

@@ -67,7 +67,7 @@ Following the build guide's prompt series:
 - [x] 2. Supabase schema + RLS
 - [x] 3. Auth + household onboarding
 - [x] 4. Weekly planner screen
-- [ ] 5. Cook assignment + attendance
+- [x] 5. Cook assignment + attendance
 - [ ] 6. Ingredients + manual macros
 - [ ] 7. Macro auto-estimate (USDA)
 - [ ] 8. Weekly grocery list
