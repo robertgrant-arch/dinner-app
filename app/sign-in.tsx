@@ -8,32 +8,51 @@ import {
 } from 'react-native';
 
 import { Text, TextInput, View } from '@/components/Themed';
-import { authRedirectTo } from '@/lib/auth-linking';
 import { supabase } from '@/lib/supabase';
 
+/**
+ * TESTING SHORTCUT, not the intended long-term auth flow — see
+ * app/onboarding.tsx / lib/auth-linking.ts for the real magic-link flow
+ * this temporarily replaces. One shared family password, backed by one
+ * real Supabase account (not a fake client-side gate), so RLS/auth.uid()
+ * keep working exactly as they do for any other signed-in user. Everyone
+ * who enters the password signs into the *same* account, so they'll all
+ * show up as the same household member — fine for quickly clicking
+ * through the app, not fine for testing multi-member features like invite
+ * codes or "who's actually in tonight." Switch back to sign-in.tsx's
+ * magic-link version (see git history) once real email delivery is set up.
+ *
+ * This account must already exist in Supabase (Authentication → Users →
+ * Add user, with "Auto Confirm User" checked so no email round-trip is
+ * needed) — this screen only signs in, it doesn't create the account.
+ */
+const FAMILY_ACCOUNT_EMAIL = 'family@familydinner.app';
+
 export default function SignInScreen() {
-  const [email, setEmail] = useState('');
-  const [status, setStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [password, setPassword] = useState('');
+  const [status, setStatus] = useState<'idle' | 'submitting' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
 
-  const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-
-  async function sendMagicLink() {
-    if (!isValidEmail) return;
-    setStatus('sending');
+  async function handleSignIn() {
+    if (!password) return;
+    setStatus('submitting');
     setErrorMessage('');
 
-    const { error } = await supabase.auth.signInWithOtp({
-      email: email.trim(),
-      options: { emailRedirectTo: authRedirectTo },
+    const { error } = await supabase.auth.signInWithPassword({
+      email: FAMILY_ACCOUNT_EMAIL,
+      password,
     });
 
     if (error) {
       setStatus('error');
-      setErrorMessage(error.message);
+      setErrorMessage(
+        error.message === 'Invalid login credentials' ? 'Wrong password.' : error.message
+      );
       return;
     }
-    setStatus('sent');
+    // On success, AuthProvider's onAuthStateChange listener picks up the
+    // new session and the root layout redirects onward — no local state
+    // reset needed here.
   }
 
   return (
@@ -43,50 +62,34 @@ export default function SignInScreen() {
     >
       <View style={styles.container}>
         <Text style={styles.title}>Family Dinner</Text>
-        <Text style={styles.subtitle}>Sign in with your email — no password needed.</Text>
+        <Text style={styles.subtitle}>Enter the family password to continue.</Text>
 
-        {status === 'sent' ? (
-          <View style={styles.sentBox}>
-            <Text style={styles.sentTitle}>Check your email</Text>
-            <Text style={styles.sentBody}>
-              We sent a sign-in link to {email.trim()}. Open it on this device to continue.
-            </Text>
-            <Pressable onPress={() => setStatus('idle')} style={styles.linkButton}>
-              <Text style={styles.linkButtonText}>Use a different email</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <>
-            <TextInput
-              style={styles.input}
-              placeholder="you@example.com"
-              placeholderTextColor="#9BA1A6"
-              autoCapitalize="none"
-              autoComplete="email"
-              keyboardType="email-address"
-              value={email}
-              onChangeText={setEmail}
-              editable={status !== 'sending'}
-            />
+        <TextInput
+          style={styles.input}
+          placeholder="Password"
+          placeholderTextColor="#9BA1A6"
+          secureTextEntry
+          autoCapitalize="none"
+          autoComplete="password"
+          value={password}
+          onChangeText={setPassword}
+          editable={status !== 'submitting'}
+          onSubmitEditing={handleSignIn}
+        />
 
-            {status === 'error' ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
+        {status === 'error' ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
 
-            <Pressable
-              style={[
-                styles.button,
-                (!isValidEmail || status === 'sending') && styles.buttonDisabled,
-              ]}
-              disabled={!isValidEmail || status === 'sending'}
-              onPress={sendMagicLink}
-            >
-              {status === 'sending' ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={styles.buttonText}>Send sign-in link</Text>
-              )}
-            </Pressable>
-          </>
-        )}
+        <Pressable
+          style={[styles.button, (!password || status === 'submitting') && styles.buttonDisabled]}
+          disabled={!password || status === 'submitting'}
+          onPress={handleSignIn}
+        >
+          {status === 'submitting' ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <Text style={styles.buttonText}>Sign in</Text>
+          )}
+        </Pressable>
       </View>
     </KeyboardAvoidingView>
   );
@@ -137,27 +140,5 @@ const styles = StyleSheet.create({
   errorText: {
     color: '#DC2626',
     fontSize: 14,
-  },
-  linkButton: {
-    marginTop: 16,
-    alignItems: 'center',
-  },
-  linkButtonText: {
-    color: '#4F46E5',
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  sentBox: {
-    gap: 8,
-  },
-  sentTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  sentBody: {
-    fontSize: 15,
-    opacity: 0.7,
-    textAlign: 'center',
   },
 });
